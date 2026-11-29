@@ -46,6 +46,7 @@ class ActivitySection extends ComponentStack {
 		this.activity = new ToolActivity({
 			theme,
 			requestRender,
+			followRunningTail: true,
 			action: { render: (width) => this.renderHeader(width), invalidate() {} },
 			view: { action: { verb: "Working", status: "running" } },
 		});

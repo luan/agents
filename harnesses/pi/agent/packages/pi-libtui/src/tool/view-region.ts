@@ -64,6 +64,8 @@ export interface ToolViewRegionOptions {
 	maxHeight?: number;
 	/** Let the default viewport grow to fit an unusually tall collapsed preview. */
 	allowExpandedGrowth?: boolean;
+	/** Open at the tail; follow subsequent output at the bottom while this returns true. */
+	followExpandedTail?(): boolean;
 }
 
 type InteractionTarget = "body" | "header";
@@ -103,6 +105,7 @@ export class ToolViewRegion implements Component, TextInteractionTarget, FoldTar
 			options.allowExpandedGrowth === true,
 			options.theme,
 			options.requestRender,
+			options.followExpandedTail,
 		);
 		this.expandedSurface = new BackgroundSurface({
 			theme: options.theme,
@@ -188,7 +191,7 @@ export class ToolViewRegion implements Component, TextInteractionTarget, FoldTar
 		if (this.focused)
 			(this.mode().component as Component & { setViewportFocus?(focused: boolean): void }).setViewportFocus?.(true);
 		this.expandedViewport.invalidate();
-		this.expandedViewport.scrollToStart();
+		this.expandedViewport.resetScroll();
 		this.hintGeometry = [];
 		this.sourceHintGeometry = [];
 		this.hoveredTarget = undefined;

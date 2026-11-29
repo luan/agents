@@ -49,6 +49,8 @@ export interface ToolActivityOptions {
 	fullRows?: number;
 	/** Maximum total height of an expanded payload view. */
 	maxHeight?: number;
+	/** Open expanded output at the bottom and follow the tail while running. */
+	followRunningTail?: boolean;
 	maxCharacters?: number;
 	/** Row selection used when bounded plain-text output is truncated. */
 	textSelection?: ToolOutputViewport["selection"];
@@ -266,6 +268,7 @@ export class ToolActivity implements Component {
 			disposeReplacedModes: false,
 			maxHeight: payloadHeight(expandedRows),
 			allowExpandedGrowth: this.options.maxHeight === undefined,
+			...(this.options.followRunningTail ? { followExpandedTail: () => this.view.running === true } : {}),
 		});
 	}
 
@@ -422,6 +425,7 @@ export class ToolActivity implements Component {
 			this.options.previewRows === options.previewRows &&
 			this.options.fullRows === options.fullRows &&
 			this.options.maxHeight === options.maxHeight &&
+			Boolean(this.options.followRunningTail) === Boolean(options.followRunningTail) &&
 			this.options.maxCharacters === options.maxCharacters &&
 			(this.options.textSelection ?? "head-tail") === (options.textSelection ?? "head-tail") &&
 			(this.options.bodyIndent ?? 0) === (options.bodyIndent ?? 0) &&

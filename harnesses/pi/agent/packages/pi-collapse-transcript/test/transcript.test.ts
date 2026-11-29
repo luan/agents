@@ -202,6 +202,77 @@ test("streamed updates retain expansion and update the latest thinking heading",
 	f.unmount();
 });
 
+function scrollGroup(projection: ActivityTranscript, wheel: -1 | 1): void {
+	projection.onMouse({
+		type: "wheel",
+		row: 3,
+		col: 2,
+		screenRow: 3,
+		screenCol: 2,
+		button: undefined,
+		wheel,
+		shift: false,
+		alt: false,
+		ctrl: false,
+	});
+}
+
+function thoughtRows(count: number): string {
+	return `**Work**\n\n${Array.from({ length: count }, (_, i) => `Detail ${String(i + 1).padStart(3, "0")}.`).join("\n\n")}`;
+}
+
+test("a completed step group opens at the latest output on each expansion", () => {
+	const f = fixture();
+	try {
+		f.chat.addChild(new AssistantMessageComponent(message([{ type: "thinking", thinking: thoughtRows(30) }])));
+		lines(f.document);
+		click(f.projection, 1);
+		expect(lines(f.document).join("\n")).toContain("Detail 030.");
+		expect(lines(f.document).join("\n")).not.toContain("Detail 001.");
+		scrollGroup(f.projection, -1);
+		expect(lines(f.document).join("\n")).not.toContain("Detail 030.");
+		click(f.projection, 1);
+		lines(f.document);
+		click(f.projection, 1);
+		expect(lines(f.document).join("\n")).toContain("Detail 030.");
+	} finally {
+		f.unmount();
+	}
+});
+
+test("a running step group follows, pauses when scrolled up, and resumes at the bottom", () => {
+	const f = fixture();
+	try {
+		f.projection.beginTurn();
+		const thought = new AssistantMessageComponent();
+		const update = (count: number, running = true) => {
+			thought.updateContent(message([{ type: "thinking", thinking: thoughtRows(count) }]), running);
+		};
+		update(3);
+		f.chat.addChild(thought);
+		lines(f.document);
+		click(f.projection, 1);
+		lines(f.document);
+		const details = () => lines(f.document).flatMap((row) => row.match(/Detail \d{3}\./gu) ?? []);
+		update(30);
+		expect(details().at(-1)).toBe("Detail 030.");
+		scrollGroup(f.projection, -1);
+		const paused = details();
+		expect(paused.at(-1)).not.toBe("Detail 030.");
+		update(35);
+		expect(details()).toEqual(paused);
+		for (let i = 0; i < 5; i++) scrollGroup(f.projection, 1);
+		expect(details().at(-1)).toBe("Detail 035.");
+		update(38);
+		expect(details().at(-1)).toBe("Detail 038.");
+		update(40, false);
+		f.projection.finishTurn();
+		expect(details().at(-1)).toBe("Detail 040.");
+	} finally {
+		f.unmount();
+	}
+});
+
 test("compaction becomes one full-width divider with an independent summary disclosure", () => {
 	const f = fixture();
 	f.chat.addChild(new Text("Earlier conversation", 0, 0));
@@ -399,8 +470,11 @@ test.each([1, 10])("%i failed calls stay folded while work continues and retain 
 	expect(lines(f.document).join("\n")).toContain("Working · read");
 	expect(lines(f.document).filter(Boolean)).toHaveLength(1);
 	click(f.projection, 1);
+	const tail = lines(f.document).join("\n");
+	expect(tail).toContain("Script error: failed patch");
+	expect(tail).toContain("patch diff");
+	for (let i = 0; i < count * 40; i++) scrollGroup(f.projection, -1);
 	expect(lines(f.document).join("\n")).toContain("Partially edited files");
-	expect(lines(f.document).join("\n")).toContain("patch diff");
 	click(f.projection, 1);
 	expect(lines(f.document).filter(Boolean)).toHaveLength(1);
 	f.unmount();
