@@ -46,25 +46,34 @@ export default function copyModeExtension(pi: ExtensionAPI): void {
 	let host: CopyModeHost | undefined;
 	let removeSelectionListener: (() => void) | undefined;
 	const unregisterSettings = registerCopyModeSettings();
-	const unregisterAction = registerCopyModeAction((ctx) => {
-		if (ctx.mode !== "tui") {
-			ctx.ui.notify("Copy mode requires the interactive TUI.", "warning");
-			return;
-		}
-		if (!host) {
-			ctx.ui.notify("Copy mode's TUI host is not initialized. Run /reload to reattach it.", "warning");
-			return;
-		}
-		host.enter();
-	});
-
-	pi.on("session_start", (_event, ctx) => {
-		if (ctx.mode !== "tui") return;
+	// Pi builds the widget component as soon as the factory is registered, which is also
+	// how the host gets its TUI. A reload can deliver session_start before the new TUI can
+	// host the widget; the factory then never runs again, so copy mode stayed unattached
+	// until the process restarted. Mounting on demand re-runs it.
+	const mount = (ctx: ExtensionContext): CopyModeHost | undefined => {
 		ctx.ui.setWidget(WIDGET_KEY, (tui) => {
 			const widget = new CopyModeWidget(tui, ctx);
 			host = widget.host;
 			return widget;
 		});
+		return host;
+	};
+	const unregisterAction = registerCopyModeAction((ctx) => {
+		if (ctx.mode !== "tui") {
+			ctx.ui.notify("Copy mode requires the interactive TUI.", "warning");
+			return;
+		}
+		const active = host ?? mount(ctx);
+		if (!active) {
+			ctx.ui.notify("Copy mode could not attach to this session's TUI. Restart pi to reattach it.", "warning");
+			return;
+		}
+		active.enter();
+	});
+
+	pi.on("session_start", (_event, ctx) => {
+		if (ctx.mode !== "tui") return;
+		mount(ctx);
 		removeSelectionListener?.();
 		removeSelectionListener = ensureSelectionRegistry().onSelectionCompleted((selection) =>
 			host?.selectionCompleted(selection),

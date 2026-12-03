@@ -64,7 +64,7 @@ test.each(shutdownReasons)("session lifecycle mounts one host and cleans up on %
 	const rpcBoundary: ContextBoundary = { ...contextHarness, mode: "rpc" };
 	await action?.run(rpcBoundary as ExtensionContext);
 	expect(warnings).toEqual([
-		"Copy mode's TUI host is not initialized. Run /reload to reattach it.",
+		"Copy mode could not attach to this session's TUI. Restart pi to reattach it.",
 		"Copy mode requires the interactive TUI.",
 	]);
 	for (const handler of events.get("session_start") ?? []) await handler({}, context);
@@ -102,6 +102,44 @@ test.each(shutdownReasons)("session lifecycle mounts one host and cleans up on %
 	expect(await ensureSelectionRegistry().publishSelectionAction(request)).toBe(false);
 	expect(dialogs).toBe(2);
 	expect(widgets.at(-1)).toEqual({ key: "pi-copy-mode.host", content: undefined });
+});
+
+test("action remounts the widget when a reload left the host unattached", async () => {
+	const events = new Map<string, EventHandler[]>();
+	const apiBoundary: ExtensionApiBoundary = {
+		on: (name: string, handler: EventHandler) => events.set(name, [...(events.get(name) ?? []), handler]),
+		registerMarkdownTransformer() {},
+	};
+	copyModeExtension(apiBoundary as ExtensionAPI);
+
+	// Stands in for a TUI that registers the widget factory but never builds the component,
+	// which is what a reload leaves behind: the action then has no host to enter.
+	const mounts: string[] = [];
+	const warnings: string[] = [];
+	const contextBoundary: ContextBoundary = {
+		mode: "tui",
+		ui: {
+			setWidget(key: string) {
+				mounts.push(key);
+			},
+			notify(message: string) {
+				warnings.push(message);
+			},
+			setStatus() {},
+			getEditorComponent: () => () => {},
+		},
+	};
+	const context = contextBoundary as ExtensionContext;
+	const hostMounts = () => mounts.filter((key) => key === "pi-copy-mode.host");
+	for (const handler of events.get("session_start") ?? []) await handler({}, context);
+	expect(hostMounts()).toHaveLength(1);
+
+	const action = ensureActionsRegistry().find("copy-mode.enter");
+	await action?.run(context);
+	expect(hostMounts()).toHaveLength(2);
+	expect(warnings).toEqual(["Copy mode could not attach to this session's TUI. Restart pi to reattach it."]);
+
+	for (const handler of events.get("session_shutdown") ?? []) await handler({ reason: "quit" }, context);
 });
 
 test.each(shutdownReasons)("replacement claims ownership after %s; duplicate loads stay inert", async (reason) => {
