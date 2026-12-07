@@ -57,12 +57,13 @@ function fixture(timings = new ActivityTimings(), now: () => number = () => 0, a
 	document.addChild(chat);
 	tui.addChild(document);
 	let projection: ActivityTranscript | undefined;
+	const revealRunningGroup = mock(() => {});
 	const unmount = mountTranscriptProjection(tui, (entries) => {
-		projection = new ActivityTranscript(entries, activeTheme, () => {}, timings, now);
+		projection = new ActivityTranscript(entries, activeTheme, () => {}, timings, now, revealRunningGroup);
 		return projection;
 	});
 	if (!unmount || !projection) throw new Error("Expected a mounted transcript");
-	return { tui, document, chat, projection, unmount };
+	return { tui, document, chat, projection, unmount, revealRunningGroup };
 }
 
 function lines(component: { render(width: number): string[] }, width = 80): string[] {
@@ -235,6 +236,7 @@ test("a completed step group opens at the latest output on each expansion", () =
 		lines(f.document);
 		click(f.projection, 1);
 		expect(lines(f.document).join("\n")).toContain("Detail 030.");
+		expect(f.revealRunningGroup).not.toHaveBeenCalled();
 	} finally {
 		f.unmount();
 	}
@@ -251,7 +253,9 @@ test("a running step group follows, pauses when scrolled up, and resumes at the 
 		update(3);
 		f.chat.addChild(thought);
 		lines(f.document);
+		expect(f.revealRunningGroup).not.toHaveBeenCalled();
 		click(f.projection, 1);
+		expect(f.revealRunningGroup).toHaveBeenCalledTimes(1);
 		lines(f.document);
 		const details = () => lines(f.document).flatMap((row) => row.match(/Detail \d{3}\./gu) ?? []);
 		update(30);
@@ -268,6 +272,8 @@ test("a running step group follows, pauses when scrolled up, and resumes at the 
 		update(40, false);
 		f.projection.finishTurn();
 		expect(details().at(-1)).toBe("Detail 040.");
+		click(f.projection, 1);
+		expect(f.revealRunningGroup).toHaveBeenCalledTimes(1);
 	} finally {
 		f.unmount();
 	}

@@ -51,6 +51,8 @@ export interface ToolActivityOptions {
 	maxHeight?: number;
 	/** Open expanded output at the bottom and follow the tail while running. */
 	followRunningTail?: boolean;
+	/** Called after the payload switches from preview to full. */
+	onExpand?(): void;
 	maxCharacters?: number;
 	/** Row selection used when bounded plain-text output is truncated. */
 	textSelection?: ToolOutputViewport["selection"];
@@ -264,7 +266,10 @@ export class ToolActivity implements Component {
 			modes: this.regionModes(),
 			initialMode: this.view.mode ?? "preview",
 			requestRender: this.requestRender,
-			onModeChange: (mode) => this.setOutputRows(mode),
+			onModeChange: (mode) => {
+				this.setOutputRows(mode);
+				if (mode === "full") this.options.onExpand?.();
+			},
 			disposeReplacedModes: false,
 			maxHeight: payloadHeight(expandedRows),
 			allowExpandedGrowth: this.options.maxHeight === undefined,
