@@ -186,7 +186,9 @@ export class ToolViewRegion implements Component, TextInteractionTarget, FoldTar
 		this.setOmissionRowHovered(false);
 		const previous = this.mode().component as Component & { setViewportFocus?(focused: boolean): void };
 		if (this.focused) previous.setViewportFocus?.(false);
-		preserveViewportOnResize();
+		// Pin the viewport when revealing content. Collapsing only removes rows, so
+		// Pi can keep following the end or clamp the current position on its own.
+		if (index !== 0) preserveViewportOnResize();
 		this.modeIndex = index;
 		if (this.focused)
 			(this.mode().component as Component & { setViewportFocus?(focused: boolean): void }).setViewportFocus?.(true);

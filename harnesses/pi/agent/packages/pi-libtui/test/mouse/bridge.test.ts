@@ -3,6 +3,8 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
 	type Component,
 	Container,
+	ProcessTerminal,
+	ScrollView,
 	Spacer,
 	type TUI,
 	TuiAltScreen,
@@ -1333,6 +1335,61 @@ describe("expanded transcript scrolling", () => {
 		tui.currentLayout = { root: box(component, [], 0, 0, width, lines.length) };
 		return lines.map((line) => Bun.stripANSI(line).trimEnd());
 	}
+
+	test("closing a fold preserves the transcript's follow state and jump indicator", () => {
+		class CapturedTerminal extends ProcessTerminal {
+			output = "";
+			override get columns() {
+				return 80;
+			}
+			override get rows() {
+				return 16;
+			}
+			override start(): void {}
+			override stop(): void {}
+			override write(data: string): void {
+				this.output += data;
+			}
+		}
+		const terminal = new CapturedTerminal();
+		const jump = "Jump to latest message";
+		const tui = new TuiAltScreen(terminal, false, undefined, { scrollToEndIndicator: () => jump });
+		const region = viewRegion({ component: new LinesComponent(Array.from({ length: 8 }, (_, i) => `Step ${i}`)) });
+		const history = new LinesComponent(Array.from({ length: 36 }, (_, i) => `Message ${i}`));
+		const scroll = new ScrollView(new ComponentStack([history, region]), { follow: "end", primary: true });
+		tui.setLayoutRoot(scroll);
+		const dispose = installMouseBridge(tui, ensureMouseRegistry());
+		const screen = () => {
+			terminal.output = "";
+			tui.renderNow(true);
+			return Bun.stripANSI(terminal.output);
+		};
+		try {
+			tui.start();
+			screen();
+			region.open();
+			screen();
+			tui.scrollToBottom();
+			expect(screen()).not.toContain(jump);
+			region.close();
+			const closed = screen();
+			expect(closed).toContain("Message 35");
+			expect(closed).not.toContain(jump);
+
+			region.open();
+			screen();
+			tui.scrollToTop();
+			expect(screen()).toContain(jump);
+			region.close();
+			const scrolledBack = screen();
+			expect(scrolledBack).toContain("Message 0");
+			expect(scrolledBack).toContain(jump);
+		} finally {
+			tui.stop();
+			dispose();
+			region.dispose();
+		}
+	});
 
 	test("Page Up/Down scroll the output after opening its header", () => {
 		const tool = activity("output", 6, undefined, false);
