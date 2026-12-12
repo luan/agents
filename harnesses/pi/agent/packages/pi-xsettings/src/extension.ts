@@ -87,9 +87,17 @@ export default function xsettingsExtension(pi: ExtensionAPI): void {
 
 	function reportSync(message: string | undefined): void {
 		syncNotice = message;
-		if (message && message !== lastNotified && syncContext?.hasUI) {
-			syncContext.ui.notify(message, "warning");
-			lastNotified = message;
+		if (message && message !== lastNotified) {
+			// This is the error-reporting path, so a throw here would take down the host. A ctx that went
+			// stale without session_shutdown throws on access and has no notification channel left.
+			try {
+				if (syncContext?.hasUI) {
+					syncContext.ui.notify(message, "warning");
+					lastNotified = message;
+				}
+			} catch {
+				// syncNotice still holds the message for the next session_start.
+			}
 		}
 		if (!message) lastNotified = undefined;
 	}
