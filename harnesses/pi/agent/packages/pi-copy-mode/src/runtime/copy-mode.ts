@@ -11,6 +11,7 @@ import {
 import { ensureMouseRegistry, type MouseRegistry, type TuiMouseEvent } from "@luan.sh/pi-libtui/mouse";
 import type { NativeSelectionCompleted } from "@luan.sh/pi-libtui/selection";
 import { ensureSelectionRegistry, type SelectionRegistry } from "@luan.sh/pi-libtui/selection";
+import { holdTranscriptHistory } from "@luan.sh/pi-libtui/tool";
 import {
 	type CopyModeAction,
 	type CopyModeKeybindings,
@@ -97,6 +98,7 @@ export function createCopyModeHost(tui: TUI, ctx: ExtensionContext, options: Cop
 	let removeScreenDecorator: (() => void) | undefined;
 	let removeCursorDecorator: (() => void) | undefined;
 	let removeMouseRegion: (() => void) | undefined;
+	let releaseHistory: (() => void) | undefined;
 	let completedSelection: NativeSelectionCompleted | undefined;
 	let selectionMode = false;
 	let exitAfterInteraction = false;
@@ -357,6 +359,8 @@ export function createCopyModeHost(tui: TUI, ctx: ExtensionContext, options: Cop
 		removeCursorDecorator = undefined;
 		removeMouseRegion?.();
 		removeMouseRegion = undefined;
+		releaseHistory?.();
+		releaseHistory = undefined;
 		removeModalInput();
 		ctx.ui.setStatus(STATUS_KEY, undefined);
 		const activeSurface = surface();
@@ -579,6 +583,7 @@ export function createCopyModeHost(tui: TUI, ctx: ExtensionContext, options: Cop
 			return true;
 		}
 		modeActive = true;
+		releaseHistory = holdTranscriptHistory(tui);
 		ctx.ui.setStatus(STATUS_KEY, status());
 		removeScreenDecorator = registry.registerScreenDecorator({
 			id: "pi-copy-mode.active",

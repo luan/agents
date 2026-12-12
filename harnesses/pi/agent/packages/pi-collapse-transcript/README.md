@@ -71,7 +71,8 @@ its work on `session_start`:
 - `▲ Earlier history · N context windows` and `▼ Later history · N context
   windows` mark saved history that is not loaded. Scrolling within a screen of a
   marker loads one page per scroll without moving the rows on screen. Pages more
-  than three screens away are released.
+  than three screens away are released. Pages neither load nor release while text
+  is selected or `pi-copy-mode` is active, and Pi's search covers loaded pages only.
 - Pages start only where a fold already ends, such as at a user message or
   assistant prose, so loading or releasing a page never splits a fold. Only a
   run longer than 120 entries is split.

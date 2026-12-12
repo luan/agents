@@ -1,6 +1,7 @@
 import { InteractiveMode, type SessionEntry, type SessionManager, type Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
 import { tuiTheme } from "../color/theme.ts";
+import { textSelected } from "./pi-native-selection.ts";
 import {
 	type ChunkWindow,
 	defaultWindow,
@@ -34,6 +35,7 @@ interface HistoryBridge {
 	readonly protocol: typeof PROTOCOL;
 	retain(): () => void;
 	acquire(tui: TUI, options?: TranscriptHistoryOptions): () => void;
+	hold(tui: TUI): () => void;
 }
 interface HistoryOwner {
 	readonly protocol: typeof PROTOCOL;
@@ -105,6 +107,7 @@ function historyBridge(value: NativeValue): value is HistoryBridge {
 		record(value) &&
 		value.protocol === PROTOCOL &&
 		typeof value.acquire === "function" &&
+		typeof value.hold === "function" &&
 		typeof value.retain === "function"
 	);
 }
@@ -119,6 +122,15 @@ function historyOwner(value: NativeValue): value is HistoryOwner {
  */
 export function installTranscriptHistory(tui: TUI, options?: TranscriptHistoryOptions): () => void {
 	return ensureBridge()?.acquire(tui, options) ?? (() => {});
+}
+
+/**
+ * Keep the loaded pages in place while a feature tracks transcript rows, such as a copy cursor. Pi's own text
+ * selection holds them without a lease. Does nothing when no display-history lease is installed.
+ */
+export function holdTranscriptHistory(tui: TUI): () => void {
+	const bridge: NativeValue = Reflect.get(InteractiveMode.prototype, KEY);
+	return historyBridge(bridge) ? bridge.hold(tui) : () => {};
 }
 
 /** Prepare before Pi restores history on reload; session_start attaches the TUI afterwards. */
@@ -191,6 +203,7 @@ class HistoryWindow {
 	constructor(
 		private readonly mode: NativeMode,
 		private readonly renderEntries: (mode: NativeMode, entries: readonly SessionEntry[]) => void,
+		private readonly held: () => boolean,
 	) {
 		const rendered = (width: number) => this.rendered(width);
 		this.earlier = new HistoryMarker(rendered, () => this.theme);
@@ -259,7 +272,9 @@ class HistoryWindow {
 			patch(name, (target) => {
 				if (this.anchoring) return;
 				this.moves++;
-				if (this.pending) this.pending.scrollTop = target.scrollTop;
+				// Returning to new output outranks holding the rows the reader just left.
+				if (target.isFollowingEnd) this.pending = undefined;
+				else if (this.pending) this.pending.scrollTop = target.scrollTop;
 			});
 		this.scroll = { view, restore };
 	}
@@ -293,6 +308,8 @@ class HistoryWindow {
 			}
 			return;
 		}
+		// A selection or copy cursor points at rows; changing pages above it would move it to other text.
+		if (this.held() || textSelected(this.mode.ui)) return;
 		const top = view.scrollTop - (contentHeight - geometry.height);
 		const height = Math.max(1, view.viewportHeight);
 		const { lo, hi } = this.window;
@@ -472,6 +489,7 @@ function ensureBridge(): HistoryBridge | undefined {
 	if (typeof render !== "function") return undefined;
 	const hosts = new WeakMap<TUI, { count: number; options: TranscriptHistoryOptions | undefined }>();
 	const windows = new WeakMap<TUI, HistoryWindow>();
+	const holds = new WeakMap<TUI, number>();
 	let leases = 0;
 	const renderEntries = (mode: NativeMode, entries: readonly SessionEntry[]): void => {
 		Reflect.apply(render, mode, [entries]);
@@ -490,7 +508,8 @@ function ensureBridge(): HistoryBridge | undefined {
 		if (!host) return;
 		let window = windows.get(this.ui);
 		if (!window) {
-			window = new HistoryWindow(this, renderEntries);
+			const { ui } = this;
+			window = new HistoryWindow(this, renderEntries, () => (holds.get(ui) ?? 0) > 0);
 			windows.set(this.ui, window);
 		}
 		window.theme = host.options?.theme;
@@ -508,6 +527,17 @@ function ensureBridge(): HistoryBridge | undefined {
 				if (Reflect.get(prototype, "renderSessionEntries") === wrappedRender)
 					Reflect.set(prototype, "renderSessionEntries", render);
 				if (Reflect.get(prototype, KEY) === bridge) Reflect.deleteProperty(prototype, KEY);
+			};
+		},
+		hold(host) {
+			holds.set(host, (holds.get(host) ?? 0) + 1);
+			let active = true;
+			return () => {
+				if (!active) return;
+				active = false;
+				holds.set(host, (holds.get(host) ?? 1) - 1);
+				// The next layout resumes paging.
+				host.requestRender();
 			};
 		},
 		acquire(host, options) {

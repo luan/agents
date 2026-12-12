@@ -34,6 +34,33 @@ test("a chunk never starts at a tool result, so Pi can pair every call with its 
 	]);
 });
 
+test("a chunk never ends while a tool call awaits its result, even when another entry comes between them", () => {
+	const call = (id: string): HistoryEntry => ({
+		id,
+		type: "message",
+		message: { role: "assistant", content: [{ type: "toolCall" }, { type: "toolCall" }] },
+	});
+	const notice = (id: string): HistoryEntry => ({ id, type: "custom_message" });
+	const branch = [
+		call("a"),
+		notice("n1"),
+		result("r1"),
+		notice("n2"),
+		result("r2"),
+		notice("n3"),
+		call("cut"),
+		say("b"),
+	];
+	// The interrupted call never gets its results, so the next message may start a chunk.
+	expect(ids(historyChunks(branch, new Set(), one))).toEqual([["a", "n1", "r1", "n2", "r2"], ["n3"], ["cut"], ["b"]]);
+	expect(ids(historyChunks(branch, new Set(), { min: 1, max: 1 }, () => branch.map(() => false)))).toEqual([
+		["a", "n1", "r1", "n2", "r2"],
+		["n3"],
+		["cut"],
+		["b"],
+	]);
+});
+
 test("chunks end at allowed breaks once they reach the minimum size", () => {
 	const branch = [say("a"), say("b"), say("c"), say("d"), say("e")];
 	// Breaks are allowed before b and e only.
@@ -97,6 +124,10 @@ test("a regrouped window stays on the same entries, and a window at the live edg
 	// Unknown entries, such as another session's, fall back to the default window.
 	const other = historyChunks([say("x"), say("y")], new Set(), one);
 	expect(rebaseWindow({ lo: 1, hi: 2 }, fine, other, 1)).toEqual({ lo: 1, hi: 1 });
-	expect(rebaseWindow({ lo: 0, hi: -1 }, [], grown, 1)).toEqual({ lo: 7, hi: 7 });
+	// At a session's first compaction the reader was inside the live context, so all of it stays loaded.
+	expect(rebaseWindow({ lo: 0, hi: -1 }, [], grown, 1)).toEqual({ lo: 0, hi: 7 });
+	// Switching to a session that already has several epochs must not load them all.
+	const several = historyChunks([say("x"), compaction("c1"), say("y"), compaction("c2")], new Set(), one);
+	expect(rebaseWindow({ lo: 0, hi: -1 }, [], several, 1)).toEqual(defaultWindow(several, 1));
 	expect(rebaseWindow({ lo: 1, hi: 2 }, fine, [], 1)).toEqual({ lo: 0, hi: -1 });
 });

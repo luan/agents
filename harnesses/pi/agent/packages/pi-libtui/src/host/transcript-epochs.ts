@@ -2,7 +2,7 @@
 export interface HistoryEntry {
 	readonly id: string;
 	readonly type: string;
-	readonly message?: { readonly role?: string };
+	readonly message?: { readonly role?: string; readonly content?: string | readonly { readonly type: string }[] };
 }
 
 /**
@@ -32,6 +32,11 @@ export interface ChunkLimits {
 	readonly max: number;
 }
 
+function toolCalls(entry: HistoryEntry): number {
+	const content = entry.message?.content;
+	return Array.isArray(content) ? content.filter((part) => part.type === "toolCall").length : 0;
+}
+
 function displayed(entry: HistoryEntry): boolean {
 	if (entry.type === "message") return entry.message?.role !== "toolResult" && entry.message?.role !== "system";
 	return entry.type === "custom_message" || entry.type === "branch_summary" || entry.type === "compaction";
@@ -40,7 +45,7 @@ function displayed(entry: HistoryEntry): boolean {
 /**
  * Split the active branch into display-only history chunks. Entries that Pi still renders as model context
  * are excluded, so a page never duplicates the live transcript. Each compaction starts a chunk, and a chunk
- * never starts at a tool result, because Pi pairs tool calls with results only within one rendered batch.
+ * never starts while a tool call awaits its result, because Pi pairs them only within one rendered batch.
  */
 export function historyChunks<Entry extends HistoryEntry>(
 	branch: readonly Entry[],
@@ -64,6 +69,7 @@ export function historyChunks<Entry extends HistoryEntry>(
 		const allowed = breaks?.(entries);
 		let start = 0;
 		let size = 0;
+		let awaiting = 0;
 		const close = (end: number) => {
 			const slice = entries.slice(start, end);
 			chunks.push({
@@ -77,10 +83,15 @@ export function historyChunks<Entry extends HistoryEntry>(
 			size = 0;
 		};
 		for (const [index, entry] of entries.entries()) {
-			if (index > start && entry.message?.role !== "toolResult") {
+			const role = entry.message?.role;
+			// A new message from either side means an interrupted call will never get its result.
+			if (role === "assistant" || role === "user") awaiting = 0;
+			if (index > start && role !== "toolResult" && awaiting === 0) {
 				const clean = allowed ? allowed[index] === true : true;
 				if ((clean && size >= limits.min) || size >= limits.max) close(index);
 			}
+			if (role === "assistant") awaiting = toolCalls(entry);
+			else if (role === "toolResult" && awaiting > 0) awaiting--;
 			if (displayed(entry)) size++;
 		}
 		close(entries.length);
@@ -106,6 +117,7 @@ export function defaultWindow(chunks: readonly TranscriptChunk<HistoryEntry>[], 
 /**
  * Keep a window on the same entries after history is regrouped or grows. A window that touched the live
  * transcript keeps touching it, so the entries the reader was looking at stay loaded when they become history.
+ * A session's first compaction turns entries that were all live into one epoch, so all of it stays loaded.
  */
 export function rebaseWindow(
 	window: ChunkWindow,
@@ -114,6 +126,7 @@ export function rebaseWindow(
 	entries: number,
 ): ChunkWindow {
 	if (!chunks.length) return { lo: 0, hi: -1 };
+	if (!previous.length && chunks.at(-1)!.epoch === 0) return { lo: 0, hi: chunks.length - 1 };
 	const first = previous[window.lo]?.entries[0]?.id;
 	const last = previous[window.hi]?.entries.at(-1)?.id;
 	if (window.hi < window.lo || first === undefined || last === undefined) return defaultWindow(chunks, entries);

@@ -195,7 +195,8 @@ leases Pi's display-only history: saved history before the model context loads
 in front of Pi's live chat in small pages, one per viewport move as the
 fullscreen viewport approaches them, and pages far from the viewport are
 released. Pages never cross a compaction or separate a tool call from its
-result. A projection that implements `rowOf` and `renderedRows` (as
+result. Paging pauses while Pi holds a text selection or while a feature that
+tracks transcript rows holds `holdTranscriptHistory(tui)`. A projection that implements `rowOf` and `renderedRows` (as
 `ComponentStack` does) lets the lease keep visible rows still while pages load,
 and its optional `historyBreaks` keeps page starts at its own visual group
 boundaries. Model context is

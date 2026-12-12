@@ -14,6 +14,7 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { type Component, ProcessTerminal, type TuiAltScreen } from "@earendil-works/pi-tui";
+import { holdTranscriptHistory } from "@luan.sh/pi-libtui/tool";
 import transcriptExtension from "../src/extension.ts";
 
 const COLUMNS = 100;
@@ -37,6 +38,9 @@ class CapturedTerminal extends ProcessTerminal {
 	}
 	stop(): void {
 		this.input = undefined;
+	}
+	send(data: string): void {
+		this.input?.(data);
 	}
 	write(data: string): void {
 		if (data.includes("\x1b[c")) queueMicrotask(() => this.input?.("\x1b[?1;2c"));
@@ -403,5 +407,81 @@ test("short saved history fills the screen so earlier pages stay reachable witho
 			expect(tui.isFollowingOutput).toBe(true);
 		},
 		300,
+	);
+});
+
+/** Every loaded transcript row, as Pi measures selection points. */
+const contentRows = (tui: TuiAltScreen) =>
+	(tui.children[0]?.render(COLUMNS) ?? []).map((line) => Bun.stripANSI(line).trimEnd());
+
+test.each(["selection", "hold"] as const)("pages stay put while a %s tracks transcript rows", async (kind) => {
+	await withSession(seed, ({ tui, frame }) => {
+		frame();
+		frame();
+		const mouse = (button: number, row: number, end: "M" | "m") => {
+			if (tui.terminal instanceof CapturedTerminal) tui.terminal.send(`\x1b[<${button};5;${row}${end}`);
+		};
+		let release = () => {};
+		if (kind === "hold") release = holdTranscriptHistory(tui);
+		else {
+			mouse(0, 10, "M");
+			mouse(32, 14, "M");
+			expect(Reflect.get(tui, "selectionPressActive")).toBe(true);
+		}
+		const before = contentRows(tui);
+		for (let step = 0; step < 30; step++) {
+			tui.scrollBy(-ROWS);
+			frame();
+			frame();
+		}
+		expect(contentRows(tui)).toEqual(before);
+		if (kind === "hold") release();
+		else {
+			mouse(0, 14, "m");
+			tui.resetTextSelection();
+		}
+		tui.scrollToTop();
+		frame();
+		frame();
+		expect(contentRows(tui)).not.toEqual(before);
+	});
+});
+
+test("returning to new output right after a page loads keeps following it", async () => {
+	await withSession(seed, ({ tui, frame, head }) => {
+		frame();
+		frame();
+		const before = head();
+		tui.scrollToTop();
+		frame();
+		expect(head()).not.toBe(before);
+		// The frame that would hold the old rows still has not rendered yet.
+		tui.scrollToBottom();
+		frame();
+		frame();
+		expect(tui.isFollowingOutput).toBe(true);
+	});
+});
+
+test("a session's first compaction keeps the rows a scrolled-up reader is looking at", async () => {
+	await withSession(
+		(manager) => seed(manager, 0, 200),
+		({ runtime, mode, tui, frame, screen, loaded }) => {
+			frame();
+			tui.scrollToTop();
+			tui.scrollBy(60);
+			frame();
+			frame();
+			const prose = () => screen().flatMap((line) => line.match(/PROSE 0\.\d+\.0/u) ?? []);
+			const before = prose();
+			expect(before.length).toBeGreaterThan(3);
+			const manager = runtime.session.sessionManager;
+			manager.appendCompaction("SUMMARY 1", null, 1_000);
+			Reflect.get(mode, "chatContainer").clear();
+			Reflect.get(mode, "renderSessionEntries").call(mode, manager.buildContextEntries());
+			for (let step = 0; step < 5; step++) frame();
+			expect(prose()).toEqual(before);
+			expect(loaded()).toContain("REQUEST 0");
+		},
 	);
 });
