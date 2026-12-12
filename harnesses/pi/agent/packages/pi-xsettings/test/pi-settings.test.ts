@@ -93,6 +93,20 @@ describe("Pi settings reconciliation", () => {
 		expect(existsSync(`${f.jsonPath}.lock`)).toBe(true);
 	});
 
+	test("waits for Pi's lock when settings.json is read mid-write", async () => {
+		const f = fixture('[appearance]\npi.theme = "dark"\n');
+		await f.sync.reconcile();
+		const settled = readFileSync(f.jsonPath, "utf8");
+		mkdirSync(`${f.jsonPath}.lock`);
+		writeFileSync(f.jsonPath, settled.slice(0, -1));
+		const reconciled = f.sync.reconcile();
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		writeFileSync(f.jsonPath, settled);
+		rmSync(`${f.jsonPath}.lock`, { recursive: true });
+		expect((await reconciled).conflicts).toEqual([]);
+		expect(readFileSync(f.jsonPath, "utf8")).toBe(settled);
+	});
+
 	test("releases the settings lock before it resolves a write", async () => {
 		const f = fixture();
 		await f.sync.reconcile();

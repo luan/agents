@@ -205,9 +205,14 @@ export class PiSettingsSync {
 			// while the lock is held (`pi --help`, `pi -p`, rpc mode, headless
 			// subagents), and the leftover settings.json.lock then makes every Pi
 			// started inside proper-lockfile's stale window drop all settings.
-			const merged = this.merge(edit);
-			if (merged.toml === undefined && merged.json === undefined && merged.baseline === undefined) {
-				return { document: merged.document, conflicts: merged.conflicts };
+			try {
+				const merged = this.merge(edit);
+				if (merged.toml === undefined && merged.json === undefined && merged.baseline === undefined) {
+					return { document: merged.document, conflicts: merged.conflicts };
+				}
+			} catch {
+				// Pi rewrites settings.json in place under its lock, so this read can see a partial file.
+				// The merge under the lock either succeeds or reports the real error.
 			}
 			mkdirSync(dirname(this.jsonPath), { recursive: true });
 			const release = await lock(this.jsonPath, {
