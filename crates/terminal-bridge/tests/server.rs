@@ -178,7 +178,8 @@ fn termination_reaches_children_after_the_shell_exits(mut server: Server) {
     server
         .exec(&params(
             process_id,
-            &["sh", "-c", "trap '' HUP; cat <&0 &"],
+            // dash gives background commands /dev/null as stdin before it applies `<&0`.
+            &["sh", "-c", "trap '' HUP; exec 3<&0; cat <&3 &"],
             false,
             true,
         ))
