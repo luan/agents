@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ExtensionAPI, ExtensionContext, SessionShutdownEvent } from "@earendil-works/pi-coding-agent";
+import type { Component, TUI } from "@earendil-works/pi-tui";
 import { ensureActionsRegistry } from "@luan.sh/pi-libactions/sdk";
 import { ensureSelectionRegistry, type SelectionActionRequest } from "@luan.sh/pi-libtui/selection";
 import copyModeExtension from "../src/extension.ts";
@@ -112,15 +113,16 @@ test("action remounts the widget when a reload left the host unattached", async 
 	};
 	copyModeExtension(apiBoundary as ExtensionAPI);
 
-	// Stands in for a TUI that registers the widget factory but never builds the component,
-	// which is what a reload leaves behind: the action then has no host to enter.
-	const mounts: string[] = [];
+	// While the TUI is unavailable the widget factory is registered but never builds the
+	// component, which is what a reload leaves behind: the action then has no host to enter.
+	let tuiAvailable = false;
+	const tuiBoundary: ContextBoundary = { mode: "standard" };
 	const warnings: string[] = [];
 	const contextBoundary: ContextBoundary = {
 		mode: "tui",
 		ui: {
-			setWidget(key: string) {
-				mounts.push(key);
+			setWidget(key: string, factory: ((tui: TUI) => Component) | undefined) {
+				if (tuiAvailable && key === "pi-copy-mode.host") factory?.(tuiBoundary as TUI);
 			},
 			notify(message: string) {
 				warnings.push(message);
@@ -130,14 +132,16 @@ test("action remounts the widget when a reload left the host unattached", async 
 		},
 	};
 	const context = contextBoundary as ExtensionContext;
-	const hostMounts = () => mounts.filter((key) => key === "pi-copy-mode.host");
 	for (const handler of events.get("session_start") ?? []) await handler({}, context);
-	expect(hostMounts()).toHaveLength(1);
 
 	const action = ensureActionsRegistry().find("copy-mode.enter");
 	await action?.run(context);
-	expect(hostMounts()).toHaveLength(2);
 	expect(warnings).toEqual(["Copy mode could not attach to this session's TUI. Restart pi to reattach it."]);
+
+	tuiAvailable = true;
+	await action?.run(context);
+	// Only an attached host can tell that this TUI is not fullscreen.
+	expect(warnings.slice(1)).toEqual(["Copy mode requires Pi's fullscreen TUI."]);
 
 	for (const handler of events.get("session_shutdown") ?? []) await handler({ reason: "quit" }, context);
 });
