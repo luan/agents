@@ -159,6 +159,14 @@ function nativeSelectionSnapshot(renderer: object): NativeSelectionSnapshot | un
 	};
 }
 
+/** Whether Pi holds a text selection or an unfinished drag, whose rows must keep pointing at the same text. */
+export function textSelected(renderer: object): boolean {
+	if (Reflect.get(renderer, "selectionPressActive") === true) return true;
+	const anchor = parseSelectionPoint(Reflect.get(renderer, "selectionAnchor") as PiPrivateValue);
+	const focus = parseSelectionPoint(Reflect.get(renderer, "selectionFocus") as PiPrivateValue);
+	return anchor !== undefined && focus !== undefined && (anchor.row !== focus.row || anchor.col !== focus.col);
+}
+
 export function nativeSelectionGeometry(renderer: object): NativeSelectionGeometry | undefined {
 	return nativeSelectionSnapshot(renderer)?.geometry;
 }
