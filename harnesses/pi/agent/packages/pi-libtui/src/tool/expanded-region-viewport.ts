@@ -9,6 +9,8 @@ export class ExpandedRegionViewport implements Component {
 	private maxHeight: number;
 	private readonly allowGrowth: boolean;
 	private scrollTop = 0;
+	private tail: "opening" | "following" | "paused" = "paused";
+	private wasLive = false;
 	private renderedWidth = 0;
 	private renderedBodyHeight = 0;
 	private renderedContentHeight = 0;
@@ -21,9 +23,11 @@ export class ExpandedRegionViewport implements Component {
 		allowGrowth: boolean,
 		private readonly theme: Theme,
 		private readonly requestRender: () => void,
+		private readonly followTail?: () => boolean,
 	) {
 		this.maxHeight = Number.isFinite(maxHeight) ? Math.max(1, Math.floor(maxHeight)) : 20;
 		this.allowGrowth = allowGrowth;
+		this.resetScroll();
 	}
 
 	ensureMinimumHeight(rows: number): void {
@@ -40,7 +44,15 @@ export class ExpandedRegionViewport implements Component {
 		this.renderedContentHeight = lines.length;
 		this.renderedBodyHeight = this.maxHeight;
 		const maxScrollTop = Math.max(0, lines.length - this.renderedBodyHeight);
-		this.scrollTop = Math.max(0, Math.min(this.scrollTop, maxScrollTop));
+		const live = this.followTail?.() ?? false;
+		// Include the final rows if output and completion arrive in the same frame.
+		if (this.tail === "opening" || (this.tail === "following" && (live || this.wasLive))) {
+			this.scrollTop = maxScrollTop;
+			this.tail = "following";
+		} else {
+			this.scrollTop = Math.min(this.scrollTop, maxScrollTop);
+		}
+		this.wasLive = live;
 		const visible = lines.slice(this.scrollTop, this.scrollTop + this.renderedBodyHeight);
 		return applyScrollbar(visible, {
 			theme: this.theme,
@@ -112,8 +124,10 @@ export class ExpandedRegionViewport implements Component {
 
 	invalidate(): void {}
 
-	scrollToStart(): void {
+	resetScroll(): void {
 		this.scrollTop = 0;
+		this.tail = this.followTail ? "opening" : "paused";
+		this.wasLive = false;
 		this.dragOffset = undefined;
 	}
 
@@ -122,7 +136,11 @@ export class ExpandedRegionViewport implements Component {
 	}
 
 	private scrollTo(next: number): boolean {
-		const clamped = Math.max(0, Math.min(this.maxScrollTop(), Math.floor(next)));
+		const end = this.maxScrollTop();
+		const clamped = Math.max(0, Math.min(end, Math.floor(next)));
+		if (this.followTail && (clamped !== this.scrollTop || next >= end)) {
+			this.tail = clamped === end ? "following" : "paused";
+		}
 		if (clamped === this.scrollTop) return false;
 		this.scrollTop = clamped;
 		this.requestRender();

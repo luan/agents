@@ -50,6 +50,11 @@ export default function transcriptExtension(pi: ExtensionAPI): void {
 					theme,
 					() => tui.requestRender(),
 					timings,
+					undefined,
+					() => {
+						if (tui.mode === "fullscreen" && "scrollToBottom" in tui && typeof tui.scrollToBottom === "function")
+							tui.scrollToBottom();
+					},
 				);
 				return transcript;
 			});

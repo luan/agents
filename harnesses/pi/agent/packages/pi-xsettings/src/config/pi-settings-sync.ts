@@ -36,6 +36,15 @@ export interface SettingsSyncResult {
 	conflicts: string[];
 }
 
+/** A read-only merge; each file is `undefined` when it is already settled. */
+interface MergedSettings {
+	document: SettingsRecord;
+	conflicts: string[];
+	toml?: string;
+	json?: string;
+	baseline?: string;
+}
+
 function isObject(value: JsonValue): value is JsonObject {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -192,13 +201,27 @@ export class PiSettingsSync {
 
 	reconcile(edit?: SettingsEdit): Promise<SettingsSyncResult> {
 		const result = this.pending.then(async () => {
+			// A no-op reconcile must not take the lock at all. A Pi process can exit
+			// while the lock is held (`pi --help`, `pi -p`, rpc mode, headless
+			// subagents), and the leftover settings.json.lock then makes every Pi
+			// started inside proper-lockfile's stale window drop all settings.
+			try {
+				const merged = this.merge(edit);
+				if (merged.toml === undefined && merged.json === undefined && merged.baseline === undefined) {
+					return { document: merged.document, conflicts: merged.conflicts };
+				}
+			} catch {
+				// Pi rewrites settings.json in place under its lock, so this read can see a partial file.
+				// The merge under the lock either succeeds or reports the real error.
+			}
 			mkdirSync(dirname(this.jsonPath), { recursive: true });
 			const release = await lock(this.jsonPath, {
 				realpath: false,
 				retries: { retries: 10, minTimeout: 20, maxTimeout: 100 },
 			});
 			try {
-				return this.reconcileLocked(edit);
+				// Re-merge under the lock: another writer may have changed the files.
+				return this.writeMerged(this.merge(edit));
 			} finally {
 				await release();
 			}
@@ -210,7 +233,7 @@ export class PiSettingsSync {
 		return result;
 	}
 
-	private reconcileLocked(edit?: SettingsEdit): SettingsSyncResult {
+	private merge(edit?: SettingsEdit): MergedSettings {
 		const tomlSource = readFile(this.tomlPath, "");
 		const document = parseXSettings(tomlSource);
 		const originalDocument = JSON.stringify(document);
@@ -220,11 +243,21 @@ export class PiSettingsSync {
 		const baselineSource = readFile(this.baselinePath, "{}");
 		const baseline = readBaseline(baselineSource);
 		const conflicts = mergeSettings(document, json, baseline, edit);
-		// No asynchronous gap between reads and writes while holding Pi's lock.
-		if (JSON.stringify(document) !== originalDocument) writeFile(this.tomlPath, stringifyXSettings(document));
-		if (JSON.stringify(json) !== originalJson) writeFile(this.jsonPath, JSON.stringify(json, null, 2));
 		const nextBaseline = JSON.stringify(baseline, null, 2);
-		if (nextBaseline !== baselineSource) writeFile(this.baselinePath, nextBaseline);
-		return { document, conflicts };
+		return {
+			document,
+			conflicts,
+			toml: JSON.stringify(document) !== originalDocument ? stringifyXSettings(document) : undefined,
+			json: JSON.stringify(json) !== originalJson ? JSON.stringify(json, null, 2) : undefined,
+			baseline: nextBaseline !== baselineSource ? nextBaseline : undefined,
+		};
+	}
+
+	private writeMerged(merged: MergedSettings): SettingsSyncResult {
+		// No asynchronous gap between reads and writes while holding Pi's lock.
+		if (merged.toml !== undefined) writeFile(this.tomlPath, merged.toml);
+		if (merged.json !== undefined) writeFile(this.jsonPath, merged.json);
+		if (merged.baseline !== undefined) writeFile(this.baselinePath, merged.baseline);
+		return { document: merged.document, conflicts: merged.conflicts };
 	}
 }

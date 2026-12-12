@@ -116,8 +116,8 @@ removals. When both sides change the same setting differently, xsettings keeps
 both values and reports a conflict. Select the desired value in `/xsettings`
 or make both files agree to resolve it. Unrelated settings continue to sync.
 
-Sync uses the same settings-file lock as Pi, rereads both files under that lock,
-and preserves managed symlinks. It watches parent directories so atomic file
+Sync takes the same settings-file lock as Pi only when a file must change, then
+rereads both files under that lock. It preserves managed symlinks and watches parent directories so atomic file
 replacement stays visible. Saved Pi settings still require `/reload` where Pi
 does not support live changes; synchronization does not force running sessions
 to reload. Invalid files are reported and left untouched until repaired.

@@ -42,11 +42,16 @@ class ActivitySection extends ComponentStack {
 		private readonly requestRender: () => void,
 		private readonly timings: ActivityTimings,
 		private readonly now: () => number,
+		revealRunningGroup: () => void,
 	) {
 		super();
 		this.activity = new ToolActivity({
 			theme,
 			requestRender,
+			followRunningTail: true,
+			onExpand: () => {
+				if (this.running) revealRunningGroup();
+			},
 			action: { render: (width) => this.renderHeader(width), invalidate() {} },
 			view: { action: { verb: "Working", status: "running" } },
 		});
@@ -128,6 +133,7 @@ export class ActivityTranscript extends ComponentStack {
 		private readonly requestRender: () => void,
 		private readonly timings = new ActivityTimings(),
 		private readonly now: () => number = Date.now,
+		private readonly revealRunningGroup: () => void = () => {},
 	) {
 		super();
 	}
@@ -157,7 +163,7 @@ export class ActivityTranscript extends ComponentStack {
 			const key = pending[0]!.key;
 			let section = this.sections.get(key);
 			if (!section) {
-				section = new ActivitySection(this.theme, this.requestRender, this.timings, this.now);
+				section = new ActivitySection(this.theme, this.requestRender, this.timings, this.now, this.revealRunningGroup);
 				this.sections.set(key, section);
 			}
 			section.update(pending, active);
