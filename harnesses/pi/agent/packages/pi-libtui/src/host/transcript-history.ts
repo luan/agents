@@ -138,7 +138,7 @@ export function retainTranscriptHistory(): () => void {
 	return ensureBridge()?.retain() ?? (() => {});
 }
 
-/** Marks where a loaded page starts; scroll anchoring measures it without rendering visible rows. */
+/** Marks where a loaded page or the live context starts; scroll anchoring measures it without rendering visible rows. */
 class PageStart implements Component {
 	constructor(private readonly rendered: (width: number) => void) {}
 	render(width: number): string[] {
@@ -183,6 +183,7 @@ class HistoryWindow {
 	private owned = new Set<Component>();
 	private readonly earlier: HistoryMarker;
 	private readonly later: HistoryMarker;
+	private readonly live: PageStart;
 	/**
 	 * A prefix change waiting for the frame that renders it: the anchor's row before the change, and the reader's
 	 * scroll position in the old layout. Pi clamps the scroll position when content above shrinks, so the
@@ -208,6 +209,7 @@ class HistoryWindow {
 		const rendered = (width: number) => this.rendered(width);
 		this.earlier = new HistoryMarker(rendered, () => this.theme);
 		this.later = new HistoryMarker(rendered, () => this.theme);
+		this.live = new PageStart(rendered);
 	}
 
 	/** Pi rebuilt its chat from the model context; regroup history and restore the loaded prefix. */
@@ -363,14 +365,17 @@ class HistoryWindow {
 		}
 		if (from === lo && to === hi) return;
 		if (loaded) this.loadedAtMove = this.moves;
-		this.move({ lo: from, hi: to }, geometry, view.scrollTop);
+		const gap = hi < last ? geometry.rowOf(this.later) : undefined;
+		this.move({ lo: from, hi: to }, geometry, view.scrollTop, gap !== undefined && gap < top);
 	}
 
-	private move(target: ChunkWindow, geometry: Geometry, scrollTop: number): void {
+	private move(target: ChunkWindow, geometry: Geometry, scrollTop: number, readingLive: boolean): void {
 		const previous = this.window;
 		// Anchor the first page that stays loaded, so changes above it do not move what the reader sees.
+		// Below the gap the reader sees the live context, and later pages load above it.
 		const first = Math.max(target.lo, previous.lo);
-		const anchor = first <= Math.min(target.hi, previous.hi) ? this.loadedPage(first)?.start : undefined;
+		const page = first <= Math.min(target.hi, previous.hi) ? this.loadedPage(first)?.start : undefined;
+		const anchor = readingLive ? this.live : page;
 		const row = anchor ? geometry.rowOf(anchor) : undefined;
 		this.window = target;
 		this.apply();
@@ -441,6 +446,7 @@ class HistoryWindow {
 			this.later.text = `▼ Later history · ${plural(windows)}${scrolls ? " · scroll down to load" : ""}`;
 			prefix.push(this.later);
 		}
+		if (prefix.length) prefix.push(this.live);
 		for (const key of [...this.pages.keys()]) if (!retained.has(key)) this.pages.delete(key);
 		this.removePrefix();
 		const children = this.mode.chatContainer.children;

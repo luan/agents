@@ -325,6 +325,30 @@ test("scrolling down through released pages loads them back in order", async () 
 	});
 });
 
+test("jumping past unloaded history into the live context keeps the visible rows still", async () => {
+	await withSession(seed, ({ tui, frame, loaded, screen }) => {
+		frame();
+		for (let step = 0; step < 40 * EPOCHS && !screen().some((line) => line.includes("REQUEST 0")); step++) {
+			tui.scrollToTop();
+			frame();
+			frame();
+		}
+		expect(loaded()).toContain("▼");
+		const rows = contentRows(tui).length;
+		// Drag the scrollbar over the gap, stopping a few rows above the end of the live answer.
+		tui.scrollBy(rows - ROWS - 10 - tui.viewportTop);
+		const answer = () => screen().flatMap((line) => line.match(new RegExp(`epoch ${EPOCHS} line \\d+`, "u")) ?? []);
+		frame();
+		const visible = answer();
+		expect(visible.length).toBeGreaterThan(10);
+		for (let step = 0; step < 5; step++) frame();
+		// A later page loaded above the reader.
+		expect(contentRows(tui).length).not.toBe(rows);
+		expect(answer()).toEqual(visible);
+		expect(tui.isFollowingOutput).toBe(false);
+	});
+});
+
 test("releasing a tall page above the reader near the end of the transcript keeps the visible rows still", async () => {
 	await withSession(
 		(manager) => {
