@@ -57,7 +57,10 @@ its work on `session_start`:
   The header has no status dot or spinner.
 - Clicking the row toggles between collapsed and expanded. Expanded content is
   the original components, so tool renderers, thinking Markdown, and libtui's
-  scrolling and fold controls behave as they do natively.
+  scrolling and fold controls behave as they do natively. Step groups open at
+  the latest output. Opening a running group scrolls the transcript down to
+  show it. The group follows new output until you scroll up inside it;
+  returning to the bottom resumes following.
 - Compaction entries become `── Context compacted · N tokens before ── ▸`.
   Click to read the original summary; global tool expansion does not open it.
 - Other entries that are not tools or thinking (`content` entries) are rendered

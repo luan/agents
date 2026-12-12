@@ -26,7 +26,11 @@ function claimOwnership(): (() => void) | undefined {
 class CopyModeWidget implements Component {
 	readonly host: CopyModeHost;
 
-	constructor(tui: TUI, ctx: ExtensionContext) {
+	constructor(
+		tui: TUI,
+		ctx: ExtensionContext,
+		private readonly onDispose: (host: CopyModeHost) => void,
+	) {
 		this.host = createCopyModeHost(tui, ctx);
 	}
 
@@ -36,6 +40,7 @@ class CopyModeWidget implements Component {
 	invalidate(): void {}
 	dispose(): void {
 		this.host.dispose();
+		this.onDispose(this.host);
 	}
 }
 
@@ -46,25 +51,34 @@ export default function copyModeExtension(pi: ExtensionAPI): void {
 	let host: CopyModeHost | undefined;
 	let removeSelectionListener: (() => void) | undefined;
 	const unregisterSettings = registerCopyModeSettings();
+	// The loaded copy that owns the action may never receive session_start for the current TUI, and Pi
+	// disposes widgets on reload and session replacement. Mounting on demand attaches it again.
+	const mount = (ctx: ExtensionContext): CopyModeHost | undefined => {
+		ctx.ui.setWidget(WIDGET_KEY, (tui) => {
+			const widget = new CopyModeWidget(tui, ctx, (disposed) => {
+				if (host === disposed) host = undefined;
+			});
+			host = widget.host;
+			return widget;
+		});
+		return host;
+	};
 	const unregisterAction = registerCopyModeAction((ctx) => {
 		if (ctx.mode !== "tui") {
 			ctx.ui.notify("Copy mode requires the interactive TUI.", "warning");
 			return;
 		}
-		if (!host) {
-			ctx.ui.notify("Copy mode's TUI host is not initialized. Run /reload to reattach it.", "warning");
+		const active = host ?? mount(ctx);
+		if (!active) {
+			ctx.ui.notify("Copy mode could not attach to this session's TUI. Restart pi to reattach it.", "warning");
 			return;
 		}
-		host.enter();
+		active.enter();
 	});
 
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
-		ctx.ui.setWidget(WIDGET_KEY, (tui) => {
-			const widget = new CopyModeWidget(tui, ctx);
-			host = widget.host;
-			return widget;
-		});
+		mount(ctx);
 		removeSelectionListener?.();
 		removeSelectionListener = ensureSelectionRegistry().onSelectionCompleted((selection) =>
 			host?.selectionCompleted(selection),

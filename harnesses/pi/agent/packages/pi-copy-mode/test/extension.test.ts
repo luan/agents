@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ExtensionAPI, ExtensionContext, SessionShutdownEvent } from "@earendil-works/pi-coding-agent";
+import type { Component, TUI } from "@earendil-works/pi-tui";
 import { ensureActionsRegistry } from "@luan.sh/pi-libactions/sdk";
 import { ensureSelectionRegistry, type SelectionActionRequest } from "@luan.sh/pi-libtui/selection";
 import copyModeExtension from "../src/extension.ts";
@@ -64,7 +65,7 @@ test.each(shutdownReasons)("session lifecycle mounts one host and cleans up on %
 	const rpcBoundary: ContextBoundary = { ...contextHarness, mode: "rpc" };
 	await action?.run(rpcBoundary as ExtensionContext);
 	expect(warnings).toEqual([
-		"Copy mode's TUI host is not initialized. Run /reload to reattach it.",
+		"Copy mode could not attach to this session's TUI. Restart pi to reattach it.",
 		"Copy mode requires the interactive TUI.",
 	]);
 	for (const handler of events.get("session_start") ?? []) await handler({}, context);
@@ -102,6 +103,53 @@ test.each(shutdownReasons)("session lifecycle mounts one host and cleans up on %
 	expect(await ensureSelectionRegistry().publishSelectionAction(request)).toBe(false);
 	expect(dialogs).toBe(2);
 	expect(widgets.at(-1)).toEqual({ key: "pi-copy-mode.host", content: undefined });
+});
+
+test("action remounts the widget when a reload left the host unattached", async () => {
+	const events = new Map<string, EventHandler[]>();
+	const apiBoundary: ExtensionApiBoundary = {
+		on: (name: string, handler: EventHandler) => events.set(name, [...(events.get(name) ?? []), handler]),
+		registerMarkdownTransformer() {},
+	};
+	copyModeExtension(apiBoundary as ExtensionAPI);
+
+	// While the TUI is unavailable the widget factory is registered but never builds the
+	// component, which is what a reload leaves behind: the action then has no host to enter.
+	let tuiAvailable = false;
+	let widget: (Component & { dispose?(): void }) | undefined;
+	const tuiBoundary: ContextBoundary = { mode: "standard" };
+	const warnings: string[] = [];
+	const contextBoundary: ContextBoundary = {
+		mode: "tui",
+		ui: {
+			setWidget(key: string, factory: ((tui: TUI) => Component) | undefined) {
+				if (tuiAvailable && key === "pi-copy-mode.host") widget = factory?.(tuiBoundary as TUI);
+			},
+			notify(message: string) {
+				warnings.push(message);
+			},
+			setStatus() {},
+			getEditorComponent: () => () => {},
+		},
+	};
+	const context = contextBoundary as ExtensionContext;
+	for (const handler of events.get("session_start") ?? []) await handler({}, context);
+
+	const action = ensureActionsRegistry().find("copy-mode.enter");
+	await action?.run(context);
+	expect(warnings).toEqual(["Copy mode could not attach to this session's TUI. Restart pi to reattach it."]);
+
+	tuiAvailable = true;
+	await action?.run(context);
+	// Only an attached host can tell that this TUI is not fullscreen.
+	expect(warnings.slice(1)).toEqual(["Copy mode requires Pi's fullscreen TUI."]);
+
+	// Pi disposes widgets on reload even when this copy receives no session_shutdown.
+	widget?.dispose?.();
+	await action?.run(context);
+	expect(warnings.slice(2)).toEqual(["Copy mode requires Pi's fullscreen TUI."]);
+
+	for (const handler of events.get("session_shutdown") ?? []) await handler({ reason: "quit" }, context);
 });
 
 test.each(shutdownReasons)("replacement claims ownership after %s; duplicate loads stay inert", async (reason) => {
