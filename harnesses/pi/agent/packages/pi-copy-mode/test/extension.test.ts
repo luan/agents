@@ -116,13 +116,14 @@ test("action remounts the widget when a reload left the host unattached", async 
 	// While the TUI is unavailable the widget factory is registered but never builds the
 	// component, which is what a reload leaves behind: the action then has no host to enter.
 	let tuiAvailable = false;
+	let widget: (Component & { dispose?(): void }) | undefined;
 	const tuiBoundary: ContextBoundary = { mode: "standard" };
 	const warnings: string[] = [];
 	const contextBoundary: ContextBoundary = {
 		mode: "tui",
 		ui: {
 			setWidget(key: string, factory: ((tui: TUI) => Component) | undefined) {
-				if (tuiAvailable && key === "pi-copy-mode.host") factory?.(tuiBoundary as TUI);
+				if (tuiAvailable && key === "pi-copy-mode.host") widget = factory?.(tuiBoundary as TUI);
 			},
 			notify(message: string) {
 				warnings.push(message);
@@ -142,6 +143,11 @@ test("action remounts the widget when a reload left the host unattached", async 
 	await action?.run(context);
 	// Only an attached host can tell that this TUI is not fullscreen.
 	expect(warnings.slice(1)).toEqual(["Copy mode requires Pi's fullscreen TUI."]);
+
+	// Pi disposes widgets on reload even when this copy receives no session_shutdown.
+	widget?.dispose?.();
+	await action?.run(context);
+	expect(warnings.slice(2)).toEqual(["Copy mode requires Pi's fullscreen TUI."]);
 
 	for (const handler of events.get("session_shutdown") ?? []) await handler({ reason: "quit" }, context);
 });

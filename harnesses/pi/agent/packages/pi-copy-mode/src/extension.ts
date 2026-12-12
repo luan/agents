@@ -26,7 +26,11 @@ function claimOwnership(): (() => void) | undefined {
 class CopyModeWidget implements Component {
 	readonly host: CopyModeHost;
 
-	constructor(tui: TUI, ctx: ExtensionContext) {
+	constructor(
+		tui: TUI,
+		ctx: ExtensionContext,
+		private readonly onDispose: (host: CopyModeHost) => void,
+	) {
 		this.host = createCopyModeHost(tui, ctx);
 	}
 
@@ -36,6 +40,7 @@ class CopyModeWidget implements Component {
 	invalidate(): void {}
 	dispose(): void {
 		this.host.dispose();
+		this.onDispose(this.host);
 	}
 }
 
@@ -46,13 +51,13 @@ export default function copyModeExtension(pi: ExtensionAPI): void {
 	let host: CopyModeHost | undefined;
 	let removeSelectionListener: (() => void) | undefined;
 	const unregisterSettings = registerCopyModeSettings();
-	// Pi builds the widget component as soon as the factory is registered, which is also
-	// how the host gets its TUI. A reload can deliver session_start before the new TUI can
-	// host the widget; the factory then never runs again, so copy mode stayed unattached
-	// until the process restarted. Mounting on demand re-runs it.
+	// The loaded copy that owns the action may never receive session_start for the current TUI, and Pi
+	// disposes widgets on reload and session replacement. Mounting on demand attaches it again.
 	const mount = (ctx: ExtensionContext): CopyModeHost | undefined => {
 		ctx.ui.setWidget(WIDGET_KEY, (tui) => {
-			const widget = new CopyModeWidget(tui, ctx);
+			const widget = new CopyModeWidget(tui, ctx, (disposed) => {
+				if (host === disposed) host = undefined;
+			});
 			host = widget.host;
 			return widget;
 		});
