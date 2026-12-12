@@ -88,19 +88,15 @@ export default function xsettingsExtension(pi: ExtensionAPI): void {
 	function reportSync(message: string | undefined): void {
 		syncNotice = message;
 		if (message && message !== lastNotified) {
-			// syncContext is captured at load time, so it goes stale after a session
-			// replacement/reload and reading ctx.hasUI then throws
-			// ("This extension ctx is stale after session replacement or reload").
-			// This function is the *error reporting* path for settings sync, so a
-			// throw here takes down the whole host process instead of reporting
-			// anything. Swallow it and keep the extension alive.
+			// This is the error-reporting path, so a throw here would take down the host. A ctx that went
+			// stale without session_shutdown throws on access and has no notification channel left.
 			try {
 				if (syncContext?.hasUI) {
 					syncContext.ui.notify(message, "warning");
 					lastNotified = message;
 				}
 			} catch {
-				lastNotified = undefined;
+				// syncNotice still holds the message for the next session_start.
 			}
 		}
 		if (!message) lastNotified = undefined;
