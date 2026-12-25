@@ -7,7 +7,8 @@
   "disableAllHooks": true,
   "attribution": {
     "commit": "",
-    "pr": ""
+    "pr": "",
+    "sessionUrl": false
   },
   "permissions": {
     "defaultMode": "bypassPermissions"
