@@ -54,7 +54,6 @@
   },
   "tui": "fullscreen",
   "autoMemoryEnabled": true,
-  "autoDreamEnabled": true,
   "skipDangerousModePermissionPrompt": true,
   "theme": "auto",
   "editorMode": "normal",
